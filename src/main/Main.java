@@ -6,6 +6,7 @@ import java.io.FileWriter;
 import java.io.IOException;
 import parser.InstructionType;
 import parser.Parser;
+import symbol_table.SymbolTable;
 
 public class Main {
     public static void main(String[] args) throws IOException {
@@ -16,21 +17,45 @@ public class Main {
 
         File input = new File(args[0]);
         File output = new File(input.getAbsolutePath().replaceAll("\\.asm$", ".hack"));
+        SymbolTable st = new SymbolTable();
 
-        Parser parser = new Parser(input);
+        // === Primeira passagem: registra rótulos (XXX) ===
+        Parser firstPass = new Parser(input);
+        int romAddress = 0;
+        while (firstPass.hasMoreInstructions()) {
+            firstPass.advance();
+            if (firstPass.instructionType() == InstructionType.L_INSTRUCTION) {
+                st.addEntry(firstPass.symbol(), romAddress);
+            } else {
+                romAddress++;
+            }
+        }
+
+        // === Segunda passagem: traduz instruções e aloca variáveis a partir de 16 ===
+        Parser secondPass = new Parser(input);
+        int nextVariableAddress = 16;
         try (FileWriter out = new FileWriter(output)) {
-            while (parser.hasMoreInstructions()) {
-                parser.advance();
-                InstructionType type = parser.instructionType();
+            while (secondPass.hasMoreInstructions()) {
+                secondPass.advance();
+                InstructionType type = secondPass.instructionType();
 
                 if (type == InstructionType.A_INSTRUCTION) {
-                    int value = Integer.parseInt(parser.symbol());
+                    String sym = secondPass.symbol();
+                    int value;
+                    if (sym.matches("\\d+")) {
+                        value = Integer.parseInt(sym);
+                    } else {
+                        if (!st.contains(sym)) {
+                            st.addEntry(sym, nextVariableAddress++);
+                        }
+                        value = st.getAddress(sym);
+                    }
                     out.write(to16BitBinary(value) + "\n");
                 } else if (type == InstructionType.C_INSTRUCTION) {
                     String bin = "111"
-                        + Code.comp(parser.comp())
-                        + Code.dest(parser.dest())
-                        + Code.jump(parser.jump());
+                        + Code.comp(secondPass.comp())
+                        + Code.dest(secondPass.dest())
+                        + Code.jump(secondPass.jump());
                     out.write(bin + "\n");
                 }
             }
